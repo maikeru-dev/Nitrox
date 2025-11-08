@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using LiteNetLib;
 using Nitrox.Model.Helper;
@@ -113,6 +114,9 @@ namespace Nitrox.Model.Logger
             }
             if (useFileLogging)
             {
+                // Archive any existing logs from today to prevent overwriting them.
+                ArchiveExistingTodaysLogs();
+
                 // Wrap sink into new logger with enriching (which will redact sensitive properties only for file logs)
                 loggerConfig = loggerConfig.WriteTo.Logger(l =>
                 {
@@ -127,6 +131,49 @@ namespace Nitrox.Model.Logger
                 inGameLogger = new LoggerConfiguration()
                                .WriteTo.Logger(cnf => cnf.WriteTo.Message(gameLogger.Log))
                                .CreateLogger();
+            }
+        }
+        private static void ArchiveExistingTodaysLogs()
+        {
+            try
+            {   
+                string datePrefix = DateTime.UtcNow.ToString("yyyyMMdd");
+
+                // Matches files like "game-20250811.log" but not "-archived-*"
+                var regex = new Regex(@"^(?!-archived-)[A-Za-z0-9 _\[\]]+-\d{8}\.log$");
+                // Find existing log files from today.
+                string[] existing = Directory.GetFiles(LogDirectory)
+                        .Where(f => regex.IsMatch(Path.GetFileName(f)))
+                        .ToArray();
+                
+                if (existing.Length == 0)
+                {
+                    return;
+                }
+
+                foreach (string file in existing)
+                {
+                    try
+                        { 
+                        string archiveSuffix = $"-archived-{DateTime.UtcNow:HHmmss}-";
+                        string dest = Path.Combine(LogDirectory, archiveSuffix + Path.GetFileName(file));
+
+                        // If the archive file already exists, something has gone wrong; do not overwrite.
+                        if (!File.Exists(dest))
+                        { 
+                            File.Move(file, dest);
+                        }
+
+                    }
+                    catch
+                    {
+                        // Best-effort; do not throw during startup logging initialization.
+                    }
+                }
+            }
+            catch
+            {
+                // Swallow — cannot do much before logger initialized.
             }
         }
 
